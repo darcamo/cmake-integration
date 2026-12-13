@@ -149,6 +149,9 @@ string to run."
          ((eq ci-program-launcher-function 'comint)
           ;; Use compile with `t` arg to run the command in a comint buffer
           (funcall 'ci-comint-program-launch-function cmd bufer-name))
+         ((eq ci-program-launcher-function 'custom-comint)
+          ;; Run the command in a dedicated comint buffer using `ci-comint-mode'
+          (funcall 'ci-custom-comint-program-launch-function cmd bufer-name))
          ((eq ci-program-launcher-function 'eshell)
           ;; Use eshell to run the command
           (funcall 'ci-eshell-program-launch-function cmd bufer-name))
