@@ -32,6 +32,7 @@
 
 (declare-function ci-default-program-launch-function "cmake-integration-launch-functions")
 (declare-function ci-eshell-program-launch-function "cmake-integration-launch-functions")
+(declare-function ci-custom-comint-program-launch-function "cmake-integration-launch-functions")
 (declare-function ci-default-debug-launch-function "cmake-integration-launch-functions")
 (declare-function ci-dape-debug-launch-function "cmake-integration-launch-functions")
 
@@ -142,6 +143,9 @@ This variable can be set to one of the following values:
   interaction).
 - `comint': Use a comint buffer to run the program (allows input
   interaction).
+- `custom-comint': Use a dedicated comint buffer (with the
+  `ci-comint-mode' major mode) to run the program (allows input
+  interaction).
 - `eshell': Use Eshell to run the program.
 - A function: Use a custom function to define how the program is run.
   The function should take one argument, the program command, and handle
@@ -152,6 +156,7 @@ Customize this variable to control how programs are launched."
   '(radio
     (const :tag "Compilation Buffer" compilation)
     (const :tag "Comint Buffer" comint)
+    (const :tag "Custom Comint Buffer" custom-comint)
     (const :tag "Eshell" eshell)
     (function :tag "Custom Function"))
   :group 'cmake-integration)
@@ -309,6 +314,54 @@ This is a list of strings, each one representing a label to include.")
   "Face used to annotate targets without type information.
 
 See `cmake-integration-annotate-targets'."
+  :group 'cmake-integration-faces)
+
+
+(defface ci-comint-banner-face '((t . (:inherit font-lock-comment-face)))
+  "Face used for the separator lines and labels of the comint banner.
+
+The banner is inserted at the top of the comint buffer used by the
+`custom-comint' program launcher, before the program output."
+  :group 'cmake-integration-faces)
+
+
+(defface ci-comint-info-name-face '((t . (:inherit font-lock-constant-face)))
+  "Face used for the information name in the comint banner."
+  :group 'cmake-integration-faces)
+
+
+(defface ci-comint-banner-directory-face '((t . (:inherit font-lock-string-face)))
+  "Face used for the working directory shown in the comint banner.
+
+See `ci-comint-banner-face'."
+  :group 'cmake-integration-faces)
+
+
+(defface ci-comint-banner-command-face '((t . (:inherit font-lock-function-name-face)))
+  "Face used for the command shown in the comint banner.
+
+See `ci-comint-banner-face'."
+  :group 'cmake-integration-faces)
+
+
+(defface ci-comint-banner-date-face '((t . (:inherit font-lock-builtin-face)))
+  "Face used for the start date shown in the comint banner.
+
+See `ci-comint-banner-face'."
+  :group 'cmake-integration-faces)
+
+
+(defface ci-comint-banner-process-finished-successfully-face '((t . (:background "#6adf73" :foreground "#222327")))
+  "Face used for message indicating the process finished without errors.
+
+See `ci-comint-banner-face'."
+  :group 'cmake-integration-faces)
+
+
+(defface ci-comint-banner-process-finished-with-error-face '((t . (:background "#ff6e65" :foreground "#222327")))
+  "Face used for message indicating the process finished with an error.
+
+See `ci-comint-banner-face'."
   :group 'cmake-integration-faces)
 
 

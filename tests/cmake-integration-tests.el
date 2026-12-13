@@ -1194,6 +1194,176 @@ test code from inside a 'test project'."
 ;; ci--get-working-directory
 
 
+(ert-deftest test-ci-comint-mode-is-derived-from-comint-mode ()
+  (with-temp-buffer
+    (ci-comint-mode)
+    (should (derived-mode-p 'comint-mode))))
+
+
+(ert-deftest test-ci-comint-mode-is-read-only-by-default ()
+  (with-temp-buffer
+    (ci-comint-mode)
+    (should buffer-read-only)))
+
+
+(ert-deftest test-ci-comint-mode-honors-ci-comint-read-only ()
+  (with-temp-buffer
+    (let ((ci-comint-read-only nil))
+      (ci-comint-mode)
+      (should-not buffer-read-only))))
+
+
+(ert-deftest test-ci--split-run-command ()
+  (should (equal (ci--split-run-command "./bin/myprog")
+                 '("./bin/myprog")))
+  (should (equal (ci--split-run-command "./bin/myprog arg1 arg2")
+                 '("./bin/myprog" "arg1" "arg2")))
+  (should (equal (ci--split-run-command "./bin/myprog \"arg with spaces\"")
+                 '("./bin/myprog" "arg with spaces"))))
+
+
+(ert-deftest test-ci--comint-insert-banner ()
+  (with-temp-buffer
+    (let ((ci-current-target "my-target")
+          (default-directory "/tmp/run-dir/"))
+      (ci--comint-insert-banner "./myprog --flag"))
+    (let ((content (buffer-string)))
+      (should (string-match-p "cmake-integration" content))
+      (should (string-match-p "my-target" content))
+      (should (string-match-p "run-dir" content))
+      (should (string-match-p "\\./myprog --flag" content))
+      (should (string-match-p "[0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}" content)))))
+
+
+(ert-deftest test-ci-comint-mode-fontifies-banner ()
+  (with-temp-buffer
+    (let ((ci-current-target "my-target")
+          (default-directory "/tmp/run-dir/"))
+      (ci--comint-insert-banner "./myprog --flag"))
+    (ci-comint-mode)
+    (font-lock-ensure)
+    (let ((content (buffer-string)))
+      ;; Header separator uses the banner face
+      (should (eq (get-text-property 0 'face content)
+                  'ci-comint-banner-face))
+      ;; Labels use the info name face
+      (should (eq (get-text-property (string-match "Target:" content) 'face content)
+                  'ci-comint-info-name-face))
+      (should (eq (get-text-property (string-match "Directory:" content) 'face content)
+                  'ci-comint-info-name-face))
+      (should (eq (get-text-property (string-match "Command:" content) 'face content)
+                  'ci-comint-info-name-face))
+      (should (eq (get-text-property (string-match "Started:" content) 'face content)
+                  'ci-comint-info-name-face))
+      ;; Values use their dedicated faces
+      (should (eq (get-text-property (string-match "my-target" content) 'face content)
+                  'ci-comint-banner-command-face))
+      (should (eq (get-text-property (string-match "run-dir" content) 'face content)
+                  'ci-comint-banner-directory-face))
+      (should (eq (get-text-property (string-match "\\./myprog --flag" content) 'face content)
+                  'ci-comint-banner-command-face))
+      (should (eq (get-text-property
+                   (string-match "[0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}" content)
+                   'face content)
+                  'ci-comint-banner-date-face)))))
+
+
+(ert-deftest test-ci-custom-comint-program-launch-function ()
+  (let ((buffer-name "*ci-test-custom-comint*")
+        (ci-current-target "my-target")
+        (default-directory "/tmp/ci-run-dir/"))
+    (unwind-protect
+        (progn
+          (ci-custom-comint-program-launch-function
+           "/bin/echo hello-banner" buffer-name)
+          (with-current-buffer buffer-name
+            (accept-process-output (get-buffer-process (current-buffer)) 2))
+          (with-current-buffer buffer-name
+            (should (derived-mode-p 'comint-mode))
+            (let ((content (buffer-string)))
+              (should (string-match-p "hello-banner" content))
+              (should (string-match-p "my-target" content))
+              ;; The banner must appear before the program output
+              (should (< (string-match-p "cmake-integration" content)
+                         (string-match-p "hello-banner" content)))
+              ;; The banner is styled through font-lock
+              (should (eq (get-text-property 0 'face content)
+                          'ci-comint-banner-face))
+              (should (eq (get-text-property (string-match "ci-run-dir" content)
+                                             'face content)
+                          'ci-comint-banner-directory-face))
+              (should (eq (get-text-property
+                           (string-match "/bin/echo hello-banner" content)
+                           'face content)
+                          'ci-comint-banner-command-face))
+              ;; The process-finished message uses the target name
+              (should (string-match-p "Target my-target process finished"
+                                      content))
+              (should-not (string-match-p "Process cmake-integration finished"
+                                          content)))))
+      (let ((buf (get-buffer buffer-name)))
+        (when buf
+          (let ((proc (get-buffer-process buf)))
+            (when proc
+              (set-process-query-on-exit-flag proc nil)))
+          (kill-buffer buf))))))
+
+
+(ert-deftest test-ci-custom-comint-launch-reuses-read-only-buffer ()
+  (let ((buffer-name "*ci-test-comint-rerun*")
+        (ci-current-target "my-target")
+        (default-directory "/tmp/ci-run-dir/"))
+    (unwind-protect
+        (progn
+          (ci-custom-comint-program-launch-function
+           "/bin/echo first-run" buffer-name)
+          (with-current-buffer buffer-name
+            (accept-process-output (get-buffer-process (current-buffer)) 2))
+          (with-current-buffer buffer-name
+            (should buffer-read-only))
+          ;; Re-running after the process ended must not fail on the
+          ;; read-only buffer.
+          (ci-custom-comint-program-launch-function
+           "/bin/echo second-run" buffer-name)
+          (with-current-buffer buffer-name
+            (accept-process-output (get-buffer-process (current-buffer)) 2))
+          (with-current-buffer buffer-name
+            (let ((content (buffer-string)))
+              (should (string-match-p "second-run" content))
+              (should-not (string-match-p "first-run" content)))
+            (should buffer-read-only)))
+      (let ((buf (get-buffer buffer-name)))
+        (when buf
+          (let ((proc (get-buffer-process buf)))
+            (when proc
+              (set-process-query-on-exit-flag proc nil)))
+          (kill-buffer buf))))))
+
+
+(ert-deftest test-ci-custom-comint-scrolls-to-bottom-on-finish ()
+  (let ((buffer-name "*ci-test-comint-scroll*")
+        (ci-current-target "my-target")
+        (default-directory "/tmp/ci-run-dir/"))
+    (unwind-protect
+        (progn
+          (ci-custom-comint-program-launch-function
+           "/bin/echo some-output" buffer-name)
+          (with-current-buffer buffer-name
+            (accept-process-output (get-buffer-process (current-buffer)) 2))
+          ;; After the process finishes, point must be at the end of the
+          ;; buffer so the process-finished message is visible.
+          (with-current-buffer buffer-name
+            (should (= (point) (point-max)))
+            (should (string-match-p "Target my-target process finished"
+                                    (buffer-string)))))
+      (let ((buf (get-buffer buffer-name)))
+        (when buf
+          (let ((proc (get-buffer-process buf)))
+            (when proc
+              (set-process-query-on-exit-flag proc nil)))
+          (kill-buffer buf))))))
+
+
 ;; Assert macros:
 ;; - should
 ;; - should-not

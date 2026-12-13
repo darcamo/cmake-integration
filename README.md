@@ -126,23 +126,31 @@ buffer. If the program needs to read input from the user, customize the `cmake-i
 variable with a different "launcher function". This should be a function receiving two arguments, the command that
 should be run, and a name that should be used for the buffer.
 
-The `cmake-integration-program-launcher-function` variable can also be set to one of the three symbols below, which map
+The `cmake-integration-program-launcher-function` variable can also be set to one of the four symbols below, which map
 to the available builtin launcher functions that should cover most use cases:
 
 - `'compilation` (default value): Uses Emacs `compile` feature to run the command in a compilation buffer. This does not
   allow input interaction with the program being executed.
 - `'comint`: Uses Emacs `compile` feature with the comint argument set to `t` to run the command in a comint buffer.
   Also switch to that buffer. This allows input interaction
+- `'custom-comint`: Runs the program in a dedicated comint buffer using the `cmake-integration-comint-mode` major mode (a mode derived
+  from `comint-mode`, not from `compilation-mode`). Also switch to that buffer. This allows input interaction and, since
+  it is a regular major mode, the buffer can be customized with `cmake-integration-comint-mode-hook`, `cmake-integration-comint-mode-map` and faces.
+  The buffer is cleared and starts with a banner showing the target, working directory, command and start time before the program output.
+  The buffer is read-only by default (see `cmake-integration-comint-read-only`). Program output is still inserted while the
+  buffer is read-only; use `read-only-mode` (`C-x C-q`) to make it writable when the program is waiting for input.
+  When the process finishes, the buffer is scrolled to the end so the process-finished message is visible (see
+  `cmake-integration-comint-scroll-to-bottom-on-finish`).
 - `'eshell`: Uses `eshell` to run the command in a eshell buffer.
 
-If one of these three options is not enough, then setting `cmake-integration-program-launcher-function` to a function is
+If one of these four options is not enough, then setting `cmake-integration-program-launcher-function` to a function is
 the way to go. For instance, if you want to use any of the many terminal emulators in Emacs, then you can easily
-implement a launcher function for it, where the source of the `ci-eshell-program-launch-function` function can be used
+implement a launcher function for it, where the source of the `cmake-integration-eshell-program-launch-function` function can be used
 as a starting point. Even if you don't know Emacs lisp, asking an LLM to implement such function while passing the
-source of `ci-eshell-program-launch-function` in the context should give you working code. For instance, asking an LLM
+source of `cmake-integration-eshell-program-launch-function` in the context should give you working code. For instance, asking an LLM
 the prompt below
 
-> "Implement a `vterm-program-launch-function` function that does the same as the `ci-eshell-program-launch-function`, but uses vterm instead of eshell"
+> "Implement a `vterm-program-launch-function` function that does the same as the `cmake-integration-eshell-program-launch-function`, but uses vterm instead of eshell"
 
 gave the following code
 

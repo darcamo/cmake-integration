@@ -8,8 +8,10 @@
 
 ## Naming/shorthand (easy to miss)
 - Source uses `read-symbol-shorthands: (("ci-" . "cmake-integration-"))` in file-local variables.
-- So `ci-foo` in code is the same symbol as `cmake-integration-foo` in docs/customization.
+- So `ci-foo` in code is the same symbol as `cmake-integration-foo`.
 - Grep with `ci-...` when editing source; grep with `cmake-integration-...` when checking README/user-facing names.
+- Use the `ci-...` shorthand only in code (function/variable names, comments). In documentation always write the full `cmake-integration-...` name.
+- "Documentation" here means docstrings, `;;; Commentary:` blocks and `README.md`. Docstrings are user-visible (via `C-h f`/`C-h v`) and `ci-` is only a file-local read syntax, not the real symbol name, so never write `ci-...` inside a docstring or Commentary block — always write `cmake-integration-...` there. The same applies to references to variables/faces/functions inside those strings.
 - Keep the file-local `read-symbol-shorthands` block when creating new module files.
 
 ## Project assumptions in runtime code
