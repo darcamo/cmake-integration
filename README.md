@@ -134,13 +134,31 @@ to the available builtin launcher functions that should cover most use cases:
 - `'comint`: Uses Emacs `compile` feature with the comint argument set to `t` to run the command in a comint buffer.
   Also switch to that buffer. This allows input interaction
 - `'custom-comint`: Runs the program in a dedicated comint buffer using the `cmake-integration-comint-mode` major mode (a mode derived
-  from `comint-mode`, not from `compilation-mode`). Also switch to that buffer. This allows input interaction and, since
+  from `comint-mode`, not from `compilation-mode`). The buffer is displayed but not selected. This allows input interaction and, since
   it is a regular major mode, the buffer can be customized with `cmake-integration-comint-mode-hook`, `cmake-integration-comint-mode-map` and faces.
   The buffer is cleared and starts with a banner showing the target, working directory, command and start time before the program output.
+  If a process is already running in the buffer, `cmake-integration-comint-kill` controls what happens: by default the user is asked
+  whether to kill it before a new process is started (set it to `t` to always kill without asking, or to `same-as-compilation` to follow
+  `compilation-always-kill`).
   The buffer is read-only by default (see `cmake-integration-comint-read-only`). Program output is still inserted while the
   buffer is read-only; use `read-only-mode` (`C-x C-q`) to make it writable when the program is waiting for input.
   When the process finishes, the buffer is scrolled to the end so the process-finished message is visible (see
   `cmake-integration-comint-scroll-to-bottom-on-finish`).
+
+  Since the buffer is read-only most of the time, some shortcuts are only useful in that state. Three keybindings are set
+  up by default, active only while the buffer is read-only: `q` closes the window showing the output (`quit-window`), `Q`
+  kills the running process and then closes its window (`cmake-integration-comint-kill-process-and-quit-window`) and `r`
+  runs the last target again (`cmake-integration-run-last-target`). When the buffer is writable they keep their usual
+  meaning, so they can still be typed as input for the program.
+
+  In any state, `C-c C-k` kills the running process (`comint-kill-subjob`).
+
+  Use `cmake-integration-comint-set-read-only-key` to add more keybindings with the same read-only-only behavior. For
+  instance, to also quit the window with `C-c q`:
+
+  ```emacs-lisp
+  (cmake-integration-comint-set-read-only-key "C-c q" #'quit-window)
+  ```
 - `'eshell`: Uses `eshell` to run the command in a eshell buffer.
 
 If one of these four options is not enough, then setting `cmake-integration-program-launcher-function` to a function is

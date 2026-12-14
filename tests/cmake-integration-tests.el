@@ -29,6 +29,7 @@
 
 ;;; Code:
 (require 'ert)
+(require 'cl-lib)
 (require 'cmake-integration)
 
 
@@ -1213,6 +1214,104 @@ test code from inside a 'test project'."
       (should-not buffer-read-only))))
 
 
+(ert-deftest test-ci-comint-mode-default-read-only-keys ()
+  (with-temp-buffer
+    (ci-comint-mode)
+    ;; Read-only by default: the default shortcuts are active.
+    (should (eq (key-binding (kbd "q")) #'quit-window))
+    (should (eq (key-binding (kbd "Q"))
+                #'cmake-integration-comint-kill-process-and-quit-window))
+    (should (eq (key-binding (kbd "r")) #'cmake-integration-run-last-target))
+    ;; Making the buffer writable deactivates them, so they can be typed as
+    ;; input for the running program.
+    (read-only-mode -1)
+    (should-not (eq (key-binding (kbd "q")) #'quit-window))
+    (should-not (eq (key-binding (kbd "Q"))
+                    #'cmake-integration-comint-kill-process-and-quit-window))
+    (should-not (eq (key-binding (kbd "r")) #'cmake-integration-run-last-target))))
+
+
+(ert-deftest test-ci-comint-kill-process-and-quit-window ()
+  (let ((buffer-name "*ci-test-kill-and-quit*")
+        (quit-called nil))
+    (unwind-protect
+        (progn
+          (with-current-buffer (get-buffer-create buffer-name)
+            (apply #'make-comint-in-buffer
+                   "cmake-integration" (current-buffer) "/bin/sleep" nil '("30"))
+            (ci-comint-mode))
+          (with-current-buffer buffer-name
+            (let ((proc (get-buffer-process (current-buffer))))
+              (should (eq (process-status proc) 'run))
+              (cl-letf (((symbol-function 'quit-window)
+                         (lambda (&rest _) (setq quit-called t))))
+                (ci-comint-kill-process-and-quit-window))
+              (sleep-for 0.2)
+              (should (eq (process-status proc) 'signal))
+              (should quit-called))))
+      (let ((buf (get-buffer buffer-name)))
+        (when buf
+          (let ((proc (get-buffer-process buf)))
+            (when proc
+              (set-process-query-on-exit-flag proc nil)))
+          (kill-buffer buf))))))
+
+
+(ert-deftest test-ci-comint-kill-process-and-quit-window-no-process ()
+  (let ((quit-called nil))
+    (with-temp-buffer
+      (ci-comint-mode)
+      ;; With no process it must not error and should still quit the window.
+      (cl-letf (((symbol-function 'quit-window)
+                 (lambda (&rest _) (setq quit-called t))))
+        (ci-comint-kill-process-and-quit-window))
+      (should quit-called))))
+
+
+(ert-deftest test-ci-comint-mode-kill-key-is-always-active ()
+  (with-temp-buffer
+    (ci-comint-mode)
+    ;; Active while read-only...
+    (should buffer-read-only)
+    (should (eq (key-binding (kbd "C-c C-k")) #'comint-kill-subjob))
+    ;; ...and still active when the buffer is writable.
+    (read-only-mode -1)
+    (should-not buffer-read-only)
+    (should (eq (key-binding (kbd "C-c C-k")) #'comint-kill-subjob))))
+
+
+(ert-deftest test-ci-comint-set-read-only-key ()
+  (let ((key (kbd "q")))
+    (unwind-protect
+        (progn
+          (ci-comint-set-read-only-key key #'quit-window)
+          (with-temp-buffer
+            (ci-comint-mode)
+            ;; Read-only by default: the binding is active.
+            (should buffer-read-only)
+            (should (eq (key-binding key) #'quit-window))
+            ;; Making the buffer writable deactivates the binding, so the
+            ;; key falls through to its usual meaning.
+            (read-only-mode -1)
+            (should-not buffer-read-only)
+            (should-not (eq (key-binding key) #'quit-window))))
+      (define-key ci-comint-mode-map key nil))))
+
+
+(ert-deftest test-ci-comint-set-read-only-key-falls-through-when-writable ()
+  (let ((key (kbd "q")))
+    (unwind-protect
+        (progn
+          (ci-comint-set-read-only-key key #'quit-window)
+          (with-temp-buffer
+            (ci-comint-mode)
+            (read-only-mode -1)
+            ;; With the buffer writable the key must keep its default
+            ;; binding (self insertion) so it can be typed as program input.
+            (should (eq (key-binding key) #'self-insert-command))))
+      (define-key ci-comint-mode-map key nil))))
+
+
 (ert-deftest test-ci--split-run-command ()
   (should (equal (ci--split-run-command "./bin/myprog")
                  '("./bin/myprog")))
@@ -1362,6 +1461,129 @@ test code from inside a 'test project'."
             (when proc
               (set-process-query-on-exit-flag proc nil)))
           (kill-buffer buf))))))
+
+
+(defun ci-test--cleanup-comint-buffer (buffer-name)
+  "Kill any live process in BUFFER-NAME, then kill the buffer."
+  (let ((buf (get-buffer buffer-name)))
+    (when buf
+      (let ((proc (get-buffer-process buf)))
+        (when proc
+          (set-process-query-on-exit-flag proc nil)
+          (when (process-live-p proc)
+            (delete-process proc))))
+      (kill-buffer buf))))
+
+
+(ert-deftest test-ci-comint-kill-default-value ()
+  (should (eq (default-value 'ci-comint-kill) 'same-as-compilation)))
+
+
+(ert-deftest test-ci-custom-comint-launch-kills-when-ci-comint-kill-is-t ()
+  (let ((buffer-name "*ci-test-kill-t*")
+        (ci-current-target "my-target")
+        (default-directory "/tmp/ci-run-dir/"))
+    (unwind-protect
+        (progn
+          (ci-custom-comint-program-launch-function "/bin/sleep 30" buffer-name)
+          (let ((old-proc (get-buffer-process buffer-name))
+                (asked nil))
+            (should (eq (process-status old-proc) 'run))
+            (let ((ci-comint-kill t))
+              (cl-letf (((symbol-function 'yes-or-no-p)
+                         (lambda (&rest _) (setq asked t) t)))
+                (ci-custom-comint-program-launch-function
+                 "/bin/sleep 60" buffer-name)))
+            (should-not asked)
+            (should-not (process-live-p old-proc))
+            (let ((new-proc (get-buffer-process buffer-name)))
+              (should (process-live-p new-proc))
+              (should-not (eq new-proc old-proc)))))
+      (ci-test--cleanup-comint-buffer buffer-name))))
+
+
+(ert-deftest test-ci-custom-comint-launch-honors-compilation-always-kill ()
+  (let ((buffer-name "*ci-test-kill-same*")
+        (ci-current-target "my-target")
+        (default-directory "/tmp/ci-run-dir/"))
+    (unwind-protect
+        (progn
+          (ci-custom-comint-program-launch-function "/bin/sleep 30" buffer-name)
+          (let ((old-proc (get-buffer-process buffer-name))
+                (asked nil))
+            (let ((ci-comint-kill 'same-as-compilation)
+                  (compilation-always-kill t))
+              (cl-letf (((symbol-function 'yes-or-no-p)
+                         (lambda (&rest _) (setq asked t) t)))
+                (ci-custom-comint-program-launch-function
+                 "/bin/sleep 60" buffer-name)))
+            (should-not asked)
+            (should-not (process-live-p old-proc))
+            (should (process-live-p (get-buffer-process buffer-name)))))
+      (ci-test--cleanup-comint-buffer buffer-name))))
+
+
+(ert-deftest test-ci-custom-comint-launch-asks-and-kills-on-yes ()
+  (let ((buffer-name "*ci-test-kill-ask-yes*")
+        (ci-current-target "my-target")
+        (default-directory "/tmp/ci-run-dir/"))
+    (unwind-protect
+        (progn
+          (ci-custom-comint-program-launch-function "/bin/sleep 30" buffer-name)
+          (let ((old-proc (get-buffer-process buffer-name))
+                (prompt nil))
+            (let ((ci-comint-kill nil))
+              (cl-letf (((symbol-function 'yes-or-no-p)
+                         (lambda (p) (setq prompt p) t)))
+                (ci-custom-comint-program-launch-function
+                 "/bin/sleep 60" buffer-name)))
+            (should (string-match-p "my-target" prompt))
+            (should (string-match-p "kill it" prompt))
+            (should-not (process-live-p old-proc))
+            (should (process-live-p (get-buffer-process buffer-name)))))
+      (ci-test--cleanup-comint-buffer buffer-name))))
+
+
+(ert-deftest test-ci-custom-comint-launch-aborts-on-no ()
+  (let ((buffer-name "*ci-test-kill-ask-no*")
+        (ci-current-target "my-target")
+        (default-directory "/tmp/ci-run-dir/"))
+    (unwind-protect
+        (progn
+          (ci-custom-comint-program-launch-function "/bin/sleep 30" buffer-name)
+          (let ((old-proc (get-buffer-process buffer-name))
+                (content-before (with-current-buffer buffer-name (buffer-string)))
+                (asked nil))
+            (let ((ci-comint-kill nil))
+              (cl-letf (((symbol-function 'yes-or-no-p)
+                         (lambda (&rest _) (setq asked t) nil)))
+                (ci-custom-comint-program-launch-function
+                 "/bin/sleep 60" buffer-name)))
+            (should asked)
+            ;; The running process must be left alone and the buffer untouched.
+            (should (process-live-p old-proc))
+            (should (eq (get-buffer-process buffer-name) old-proc))
+            (should (equal (with-current-buffer buffer-name (buffer-string))
+                           content-before))))
+      (ci-test--cleanup-comint-buffer buffer-name))))
+
+
+(ert-deftest test-ci-custom-comint-launch-displays-instead-of-popping ()
+  (let ((buffer-name "*ci-test-display*")
+        (ci-current-target "my-target")
+        (default-directory "/tmp/ci-run-dir/")
+        (displayed nil)
+        (popped nil))
+    (unwind-protect
+        (progn
+          (cl-letf (((symbol-function 'display-buffer)
+                     (lambda (buf &optional _action) (setq displayed buf)))
+                    ((symbol-function 'pop-to-buffer)
+                     (lambda (&rest _) (setq popped t))))
+            (ci-custom-comint-program-launch-function "/bin/sleep 30" buffer-name))
+          (should (eq displayed (get-buffer buffer-name)))
+          (should-not popped))
+      (ci-test--cleanup-comint-buffer buffer-name))))
 
 
 ;; Assert macros:

@@ -41,10 +41,19 @@
 ;; with `inhibit-read-only' bound.  When the program is waiting for input, the
 ;; buffer can be made writable with `read-only-mode' (bound to
 ;; \\[read-only-mode]).
+;;
+;; Since the buffer is read-only most of the time, keybindings that act on the
+;; buffer (such as \"q\" to close its window) are only useful while it is
+;; read-only: while it is writable, those keys should be available to type
+;; input for the running program.  Use
+;; `cmake-integration-comint-set-read-only-key' to add keybindings that are
+;; only active while the buffer is read-only.
 
 ;;; Code:
 
 (require 'comint)
+
+(declare-function cmake-integration-run-last-target "cmake-integration-launch")
 
 
 (defvar ci-comint-mode-map
@@ -54,6 +63,61 @@
 
 It inherits from `comint-mode-map', so all the usual comint keybindings
 are available.")
+
+
+(defun ci-comint-set-read-only-key (key command)
+  "Bind KEY to COMMAND when a `cmake-integration-comint-mode' buffer is read-only.
+
+KEY is anything accepted by `define-key' (for instance a string such as
+\"q\" or a key vector) and COMMAND is the command to run while the
+buffer is read-only.
+
+The binding is installed in `cmake-integration-comint-mode-map', but it
+is only active while the buffer is read-only (that is, while
+`buffer-read-only' is non-nil, which is the default in
+`cmake-integration-comint-mode').  When the buffer is writable, KEY is
+left unbound by this mode, so it keeps its usual meaning (for instance
+inserting a character) and can be used to type input for the running
+program.
+
+This is useful for shortcuts that make sense only while viewing the
+program output, such as binding \"q\" to `quit-window' to close the
+window showing the output.  For example:
+
+  (cmake-integration-comint-set-read-only-key \"q\" #\\='quit-window)
+
+Since the read-only state is checked when the key is looked up, the
+binding stays correct whether the buffer is made writable with
+`read-only-mode' or by setting `buffer-read-only' directly."
+  (define-key ci-comint-mode-map
+              key
+              `(menu-item ,(format "%s (read-only only)" command)
+                          ,command
+                          :filter (lambda (_) (when buffer-read-only ',command)))))
+
+
+(defun ci-comint-kill-process-and-quit-window ()
+  "Kill the process running in the current buffer, then bury its window.
+
+Intended for `cmake-integration-comint-mode' buffers.  If the buffer has
+a running process, kill it (see `comint-kill-subjob').  Then call
+`quit-window' to close (or bury) the window showing the buffer."
+  (interactive)
+  (when (comint-check-proc (current-buffer))
+    (comint-kill-subjob))
+  (quit-window))
+
+
+;; Default read-only-only keybindings.  They are active only while the buffer
+;; is read-only, so they keep their usual meaning (and can be typed as input
+;; for the running program) when the buffer is writable.
+(ci-comint-set-read-only-key "q" #'quit-window)
+(ci-comint-set-read-only-key "Q" #'ci-comint-kill-process-and-quit-window)
+(ci-comint-set-read-only-key "r" #'cmake-integration-run-last-target)
+
+;; Killing the running process is useful whether the buffer is read-only or
+;; writable, so this binding is always active.
+(define-key ci-comint-mode-map (kbd "C-c C-k") #'comint-kill-subjob)
 
 
 (defvar ci-comint-font-lock-keywords
@@ -98,6 +162,27 @@ program is waiting for input, make the buffer writable with
   :group 'cmake-integration)
 
 
+(defcustom ci-comint-kill 'same-as-compilation
+  "How to handle a running process when launching a new one.
+
+This is used by
+`cmake-integration-custom-comint-program-launch-function' when a process
+is already running in the buffer where the program is launched.
+
+The value can be:
+
+- nil: ask the user whether to kill the running process before starting
+  a new one.
+- t: always kill the running process without asking.
+- same-as-compilation: follow the value of `compilation-always-kill'
+  (kill without asking when it is non-nil, otherwise ask)."
+  :type '(choice (const :tag "Ask the user" nil)
+                 (const :tag "Always kill" t)
+                 (const :tag "Same as `compilation-always-kill'"
+                        same-as-compilation))
+  :group 'cmake-integration)
+
+
 (defcustom ci-comint-scroll-to-bottom-on-finish t
   "Whether to scroll to the end of the buffer when the process finishes.
 
@@ -123,6 +208,15 @@ The buffer is read-only by default (see
 even when the buffer is read-only.  Use `read-only-mode' (bound to
 \\[read-only-mode]) to make the buffer writable when the program is waiting
 for input.
+
+While the buffer is read-only, `q' closes its window (`quit-window'),
+`Q' kills the running process and then closes its window
+(`cmake-integration-comint-kill-process-and-quit-window') and `r' runs
+the last target again (`cmake-integration-run-last-target').
+Regardless of the read-only state, `C-c C-k' kills the running process
+(`comint-kill-subjob').  Add more keybindings that should only be active
+while the buffer is read-only with
+`cmake-integration-comint-set-read-only-key'.
 
 \\<cmake-integration-comint-mode-map>"
   ;; Since the program being run is arbitrary, it might not print any

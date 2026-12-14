@@ -39,6 +39,7 @@
 ;;; Code:
 
 (require 'comint)
+(require 'compile)  ;; For compilation-always-kill
 (require 'eshell)
 (require 'esh-mode)  ;; For eshell-send-input
 (require 'cmake-integration-comint)
@@ -154,13 +155,18 @@ buffer is scrolled to its end so the process-finished message is visible."
 Unlike `cmake-integration-comint-program-launch-function', which runs the
 command in a compilation buffer with comint enabled, this runs the program
 directly in a comint buffer using the `cmake-integration-comint-mode' major
-mode.
+mode.  The buffer is displayed (see `display-buffer') but not selected.
 
-If BUFFER-NAME is nil, \"*Running*\" is used as the buffer name.  If the
-buffer already exists and its process is still alive, the existing
-process is reused.  Otherwise the buffer is cleared and a new process is
-started, with a banner (see `cmake-integration--comint-insert-banner')
-inserted before the program output.
+If BUFFER-NAME is nil, \"*Running*\" is used as the buffer name.
+
+If a process is already running in the buffer, what happens is controlled
+by `cmake-integration-comint-kill': the running process may be killed
+without asking, the user may be asked whether to kill it, or the user may
+be asked and, when answering no, nothing happens (the running process is
+left alone and the buffer is not displayed).  Otherwise the buffer is
+cleared and a new process is started, with a banner (see
+`cmake-integration--comint-insert-banner') inserted before the program
+output.
 
 The buffer is read-only by default (see
 `cmake-integration-comint-read-only'), but program output is still inserted.
@@ -170,8 +176,19 @@ writable when the program is waiting for input."
          (buffer (get-buffer-create buffer-name))
          (program-args (ci--split-run-command command))
          (program (car program-args))
-         (args (cdr program-args)))
-    (unless (comint-check-proc buffer)
+         (args (cdr program-args))
+         (kill (if (eq ci-comint-kill 'same-as-compilation)
+                   compilation-always-kill
+                 ci-comint-kill)))
+    (if (and (comint-check-proc buffer)
+             (not kill)
+             (not (yes-or-no-p (format "Target %s is still running; kill it? "
+                                       (or ci-current-target "unknown")))))
+        ;; The user does not want to kill the running process: abort
+        ;; silently, leaving the process and the buffer untouched.
+        nil
+      (when (comint-check-proc buffer)
+        (delete-process (get-buffer-process buffer)))
       (with-current-buffer buffer
         ;; The buffer may still be read-only from a previous run (see
         ;; `ci-comint-read-only'), so inhibit read-only while clearing it and
@@ -184,8 +201,8 @@ writable when the program is waiting for input."
           (process-put proc 'ci-target-name (or ci-current-target "unknown"))
           (set-process-sentinel proc #'ci--comint-process-sentinel))
         (ci-comint-mode)
-        (font-lock-ensure)))
-    (pop-to-buffer buffer)))
+        (font-lock-ensure))
+      (display-buffer buffer))))
 
 
 (defun ci-eshell-program-launch-function (command &optional buffer-name)
