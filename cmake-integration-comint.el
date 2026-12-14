@@ -130,6 +130,7 @@ for input.
   ;; detect the end of the program output.
   (setq comint-use-prompt-regexp nil)
   (setq font-lock-defaults '(ci-comint-font-lock-keywords t))
+  (goto-address-mode 1)
   (when ci-comint-read-only
     (setq buffer-read-only t)))
 
